@@ -344,3 +344,31 @@ Windows 11 の仮想マシン (RDP接続) で公式の「SoftEther VPN サーバ
   の全項目が通ることを確認。実サーバーでも Basic による空パスワード認証が
   200 になることを生リクエストでも別途確認した。GUI ダイアログ自体の表示・
   キャンセル操作は自動操作していないため、その部分はコード上の経路確認に留まる。
+## 2026-12-02 ローカルブリッジ作成で tap モードが送られていなかった不具合を修正
+
+- 症状: ローカルブリッジ作成ダイアログで「新しい tap デバイスとのブリッジ接続」を
+  選んで作成しても、サーバー側の定義は `TapMode false` で登録され、tap ではなく
+  同名の物理 NIC へのブリッジとして扱われてエラー状態になった。
+- 原因: ダイアログ (`LocalBridgeDialog::onAdd`) はラジオ選択に応じてデバイス名を
+  切り替えていたが、RPC ラッパー `VpnServerRpc::addLocalBridge` に tap かどうかを
+  渡す引数が無く、`AddLocalBridge` のパラメータに `TapMode_bool` を含めていなかった。
+  上流の `InRpcLocalBridge` (`src/Cedar/Admin.c`) は `TapMode` を読み、省略時は
+  false になるため、常に物理 NIC ブリッジとして登録されていた。
+- 修正: 公式 Manager (`SM.c` のブリッジ追加処理がラジオ選択から `RPC_LOCALBRIDGE`
+  の `TapMode` を設定して送る) に合わせ、`addLocalBridge` に `tapMode` 引数を追加して
+  `TapMode_bool` を常時送る形にし、ダイアログからは tap ラジオの選択状態を渡す。
+  物理 NIC 選択時は false が送られ、従来の作成経路は変わらない。
+- 周辺の確認: 削除は公式 Manager もサーバー側 (`StDeleteLocalBridge`) も
+  デバイス名 + HUB 名のみで特定し `TapMode` を使わないため、現行の削除経路に
+  問題は無かった。一覧表示は公式も同じ列構成 (番号 / HUB / デバイス名 / 状態) で、
+  tap の区別は公式ではアイコンのみのため、列の追加はしていない。
+- モック (`tools/mock_vpnserver.py`): `AddLocalBridge` / `DeleteLocalBridge` を
+  状態に反映し、`EnumLocalBridge` で `TapMode_bool` 付きで返るようにした。
+- 検証: 本体の `JsonRpcClient` / `VpnServerRpc` をそのまま使う検証ハーネスで、
+  モックと、marnux ローカルへ新規 config で一時起動した上流 `vpnserver`
+  (使い捨て、要 raw ソケットのためユーザー名前空間内で起動、検証後に停止・削除)
+  の両方に対し、tap 選択で作成 → 結果と一覧で `TapMode=true` / 物理 NIC 選択で
+  作成 → `TapMode=false` / 削除後に一覧が空、の全項目が通ることを確認。
+  実サーバーでは停止後の `vpn_server.config` に `TapMode true` で記録される
+  ことも確認した。ダイアログのラジオ操作自体は GUI 自動操作をしていないため、
+  ダイアログから RPC への引き渡しはコード上の経路確認に留まる。

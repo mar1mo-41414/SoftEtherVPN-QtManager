@@ -5,7 +5,8 @@
 usage: python3 tools/mock_vpnserver.py [cert.pem key.pem]
   https://127.0.0.1:5556/api/ で待ち受ける。証明書を指定しなければ openssl で自己署名証明書を
   一時ディレクトリに自動生成する。接続設定は 127.0.0.1:5556 / 管理モード=サーバー全体 で作る。
-  書き込み系APIは原則何もせず空の結果を返す (SetServerPassword は下記の認証状態に反映する)。
+  書き込み系APIは原則何もせず空の結果を返す (SetServerPassword は下記の認証状態に反映し、
+  LocalBridge の追加/削除は下記の状態に反映して EnumLocalBridge で返るようにする)。
 
 認証は上流の JsonRpcAuthLogin (src/Cedar/Admin.c) に合わせて再現する:
   - X-VPNADMIN-PASSWORD ヘッダーも Authorization: Basic ヘッダーも無いリクエストは
@@ -163,6 +164,10 @@ DB = {
 }
 
 
+# ローカルブリッジ定義 (AddLocalBridge / DeleteLocalBridge で増減する)
+LOCAL_BRIDGES = []
+
+
 # サーバーの管理者パスワード (平文はモック専用の割り切り)。初期状態は未設定 (空)。
 SERVER_PASSWORD = ""
 
@@ -217,7 +222,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if method == "SetServerPassword":
             SERVER_PASSWORD = request.get("params", {}).get("PlainTextPassword_str", "")
             sys.stderr.write(f"SetServerPassword: server password updated (len={len(SERVER_PASSWORD)})\n")
-        result = DB.get(method, {})
+        params = request.get("params", {})
+        if method == "AddLocalBridge":
+            bridge = {
+                "DeviceName_str": params.get("DeviceName_str", ""),
+                "HubNameLB_str": params.get("HubNameLB_str", ""),
+                "Online_bool": False,
+                "Active_bool": False,
+                "TapMode_bool": bool(params.get("TapMode_bool", False)),
+            }
+            LOCAL_BRIDGES.append(bridge)
+            result = bridge
+            sys.stderr.write(f"AddLocalBridge: {bridge}\n")
+        elif method == "DeleteLocalBridge":
+            LOCAL_BRIDGES[:] = [b for b in LOCAL_BRIDGES
+                                 if not (b["DeviceName_str"] == params.get("DeviceName_str")
+                                         and b["HubNameLB_str"] == params.get("HubNameLB_str"))]
+            result = {"DeviceName_str": params.get("DeviceName_str", ""),
+                      "HubNameLB_str": params.get("HubNameLB_str", ""),
+                      "Online_bool": False, "Active_bool": False,
+                      "TapMode_bool": bool(params.get("TapMode_bool", False))}
+            sys.stderr.write(f"DeleteLocalBridge: remaining={LOCAL_BRIDGES}\n")
+        elif method == "EnumLocalBridge":
+            result = {"LocalBridgeList": list(LOCAL_BRIDGES)}
+        else:
+            result = DB.get(method, {})
         body = json.dumps({"jsonrpc": "2.0", "id": request.get("id"), "result": result}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

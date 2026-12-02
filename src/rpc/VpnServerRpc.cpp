@@ -385,12 +385,15 @@ void VpnServerRpc::enumEthernet(const JsonRpcClient::ResultCallback &onResult, c
     m_client.call(QStringLiteral("EnumEthernet"), {}, onResult, onError);
 }
 
-void VpnServerRpc::addLocalBridge(const QString &deviceName, const QString &hubName,
+void VpnServerRpc::addLocalBridge(const QString &deviceName, const QString &hubName, bool tapMode,
                                    const JsonRpcClient::ResultCallback &onResult, const JsonRpcClient::ErrorCallback &onError)
 {
     QJsonObject params;
     params["DeviceName_str"] = deviceName;
     params["HubNameLB_str"] = hubName;
+    // TapMode_bool は必須。上流 InRpcLocalBridge (src/Cedar/Admin.c) が読み取り、
+    // 省略すると false 扱いになり、tap のつもりが物理 NIC へのブリッジとして登録される。
+    params["TapMode_bool"] = tapMode;
     m_client.call(QStringLiteral("AddLocalBridge"), params, onResult, onError);
 }
 

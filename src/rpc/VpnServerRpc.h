@@ -124,8 +124,8 @@ public:
                   const JsonRpcClient::ErrorCallback &onError);
 
     void enumEthernet(const JsonRpcClient::ResultCallback &onResult, const JsonRpcClient::ErrorCallback &onError);
-    void addLocalBridge(const QString &deviceName, const QString &hubName, const JsonRpcClient::ResultCallback &onResult,
-                         const JsonRpcClient::ErrorCallback &onError);
+    void addLocalBridge(const QString &deviceName, const QString &hubName, bool tapMode,
+                         const JsonRpcClient::ResultCallback &onResult, const JsonRpcClient::ErrorCallback &onError);
     void deleteLocalBridge(const QString &deviceName, const QString &hubName,
                             const JsonRpcClient::ResultCallback &onResult, const JsonRpcClient::ErrorCallback &onError);
     void enumLocalBridge(const JsonRpcClient::ResultCallback &onResult, const JsonRpcClient::ErrorCallback &onError);

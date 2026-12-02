@@ -178,7 +178,7 @@ void LocalBridgeDialog::onAdd()
     }
 
     m_rpc->addLocalBridge(
-        deviceName, hubName, RpcUi::guarded(this, [this](const QJsonObject &) { reload(); }),
+        deviceName, hubName, m_tapRadio->isChecked(), RpcUi::guarded(this, [this](const QJsonObject &) { reload(); }),
         RpcUi::guarded(this, [this](const RpcError &error) {
             QMessageBox::warning(this, tr("エラー"),
                                   tr("ローカルブリッジの追加に失敗しました: %1 (code %2)").arg(error.message).arg(error.code));
