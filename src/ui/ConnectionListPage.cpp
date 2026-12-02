@@ -1,4 +1,5 @@
 #include "ConnectionListPage.h"
+#include "AdminPasswordDialog.h"
 #include "ConnectionEditDialog.h"
 #include "PasswordPromptDialog.h"
 
@@ -221,37 +222,71 @@ void ConnectionListPage::onConnect()
 
 void ConnectionListPage::connectToProfile(const ConnectionProfile &profile)
 {
-    QString password = profile.password;
-    if (profile.noSavePassword || password.isEmpty()) {
-        PasswordPromptDialog dialog(profile.host, this);
-        if (dialog.exec() != QDialog::Accepted) {
-            return;
-        }
-        password = dialog.password();
-    }
+    // 公式Managerに合わせ、接続前にパスワードは尋ねない。まず保存済みパスワード
+    // (保存しない設定の場合は空パスワード) で認証を試し、サーバーが認証失敗
+    // (HTTP 401) を返した場合にだけ入力を求める。管理者パスワード未設定の
+    // サーバーは空パスワードでそのまま認証が通る。
+    const QString password = profile.noSavePassword ? QString() : profile.password;
 
     auto *rpc = new VpnServerRpc(this);
     rpc->setProxy(profile.proxyType, profile.proxyHost, profile.proxyPort, profile.proxyUser, profile.proxyPassword);
     rpc->connectToServer(profile.host, profile.port, profile.hubAdminMode ? profile.hubName : QString(), password);
 
+    attemptConnect(rpc, profile, password.isEmpty());
+}
+
+void ConnectionListPage::attemptConnect(VpnServerRpc *rpc, const ConnectionProfile &profile, bool usedEmptyPassword)
+{
     rpc->test(
-        RpcUi::guarded(this, [this, rpc, profile](const QJsonObject &) {
-            rpc->getServerInfo(
-                RpcUi::guarded(this, [this, rpc, profile](const QJsonObject &info) {
-                    emit connected(rpc, info, profile);
-                }),
-                RpcUi::guarded(this, [this, rpc](const RpcError &error) {
+        RpcUi::guarded(this, [this, rpc, profile, usedEmptyPassword](const QJsonObject &) {
+            // サーバー管理モードで空パスワードの認証が通った場合、サーバーの管理者
+            // パスワードは未設定だと断定できる (設定済みなら空パスワードは401になる。
+            // JSON-RPCには未設定を示すフラグが無いため、この推定が唯一の判定手段)。
+            // 公式Managerはこの場合に管理者パスワード設定ダイアログを強制表示し、
+            // キャンセルされると管理画面へ進まない (上流 SM.c の挙動) ため、それに合わせる。
+            if (!profile.hubAdminMode && usedEmptyPassword) {
+                AdminPasswordDialog dialog(rpc, this);
+                if (dialog.exec() != QDialog::Accepted) {
                     rpc->deleteLater();
-                    QMessageBox::warning(this, tr("エラー"),
-                                          tr("サーバー情報の取得に失敗しました: %1 (code %2)")
-                                              .arg(error.message)
-                                              .arg(error.code));
-                }));
+                    return;
+                }
+                // 設定成功時はダイアログ側で rpc の認証パスワードも新しい
+                // パスワードへ更新済みのため、このまま接続を続行できる。
+            }
+            finishConnect(rpc, profile);
+        }),
+        RpcUi::guarded(this, [this, rpc, profile](const RpcError &error) {
+            if (error.httpStatus == 401) {
+                // 公式Managerが認証エラーでパスワード再入力へ戻る挙動に相当する。
+                // 再び401になれば再度尋ね、キャンセルされたら接続を中止する。
+                PasswordPromptDialog dialog(profile.host, this);
+                if (dialog.exec() != QDialog::Accepted) {
+                    rpc->deleteLater();
+                    return;
+                }
+                const QString password = dialog.password();
+                rpc->updatePassword(password);
+                attemptConnect(rpc, profile, password.isEmpty());
+                return;
+            }
+            rpc->deleteLater();
+            QMessageBox::warning(this, tr("エラー"),
+                                  tr("接続に失敗しました: %1 (code %2)").arg(error.message).arg(error.code));
+        }));
+}
+
+void ConnectionListPage::finishConnect(VpnServerRpc *rpc, const ConnectionProfile &profile)
+{
+    rpc->getServerInfo(
+        RpcUi::guarded(this, [this, rpc, profile](const QJsonObject &info) {
+            emit connected(rpc, info, profile);
         }),
         RpcUi::guarded(this, [this, rpc](const RpcError &error) {
             rpc->deleteLater();
             QMessageBox::warning(this, tr("エラー"),
-                                  tr("接続に失敗しました: %1 (code %2)").arg(error.message).arg(error.code));
+                                  tr("サーバー情報の取得に失敗しました: %1 (code %2)")
+                                      .arg(error.message)
+                                      .arg(error.code));
         }));
 }
 

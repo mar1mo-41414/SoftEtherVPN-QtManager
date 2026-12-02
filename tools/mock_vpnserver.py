@@ -4,8 +4,17 @@
 実サーバーに触れずにQt版の画面を確認するためのもの。値はすべて架空の固定データ。
 usage: python3 tools/mock_vpnserver.py [cert.pem key.pem]
   https://127.0.0.1:5556/api/ で待ち受ける。証明書を指定しなければ openssl で自己署名証明書を
-  一時ディレクトリに自動生成する。管理パスワードは検証しない (何を入れても接続できる)。
-  接続設定は 127.0.0.1:5556 / 管理モード=サーバー全体 で作る。書き込み系APIは何もせず空の結果を返す。
+  一時ディレクトリに自動生成する。接続設定は 127.0.0.1:5556 / 管理モード=サーバー全体 で作る。
+  書き込み系APIは原則何もせず空の結果を返す (SetServerPassword は下記の認証状態に反映する)。
+
+認証は上流の JsonRpcAuthLogin (src/Cedar/Admin.c) に合わせて再現する:
+  - X-VPNADMIN-PASSWORD ヘッダーも Authorization: Basic ヘッダーも無いリクエストは
+    認証エラー (HTTP 401 + HTMLボディ)。
+  - サーバーの管理者パスワードが未設定 (初期状態) の間は、認証情報があれば常に認証成功。
+  - SetServerPassword でパスワードが設定された後は、パスワードが一致しないと 401 になる。
+  - 仮想HUB管理者としての認証は再現しない (HUB名はサーバー管理の判定にのみ使う)。
+  受信した認証情報の有無と値は標準エラーへ記録する (検証用。このモックに送られる
+  パスワードはすべて架空のテスト値という前提)。
 """
 import base64
 import http.server
@@ -154,11 +163,60 @@ DB = {
 }
 
 
+# サーバーの管理者パスワード (平文はモック専用の割り切り)。初期状態は未設定 (空)。
+SERVER_PASSWORD = ""
+
+UNAUTHORIZED_BODY = (b"<!DOCTYPE HTML PUBLIC \"-//IETF//DTD HTML 2.0//EN\">\n"
+                     b"<html><head>\n<title>401 Unauthorized</title>\n</head><body>\n"
+                     b"<h1>SoftEther VPN Server: Administrative authentication required.</h1>\n"
+                     b"</body></html>\n")
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
+    def check_auth(self):
+        """上流 JsonRpcAuthLogin / HttpParseBasicAuthHeader 相当の判定。認証できたら True。"""
+        global SERVER_PASSWORD
+        pw_present = "X-VPNADMIN-PASSWORD" in self.headers
+        pw = self.headers.get("X-VPNADMIN-PASSWORD", "")
+        hub = self.headers.get("X-VPNADMIN-HUBNAME", "")
+        if not pw_present:
+            # X-VPNADMIN-* が無い場合は Authorization: Basic (ユーザー名=HUB名) を見る
+            auth = self.headers.get("Authorization", "")
+            if auth.startswith("Basic "):
+                try:
+                    decoded = base64.b64decode(auth[6:]).decode("utf-8", "replace")
+                    hub, _, pw = decoded.partition(":")
+                    pw_present = True
+                except Exception:
+                    pass
+        if not pw_present:
+            ok = False
+        elif SERVER_PASSWORD == "":
+            # 管理者パスワード未設定なら常に成功 (上流の明示仕様)
+            ok = True
+        elif hub in ("", "administrator") and pw == SERVER_PASSWORD:
+            ok = True
+        else:
+            ok = False
+        sys.stderr.write(f"AUTH pw_present={pw_present} pw={pw!r} hub={hub!r} -> {'OK' if ok else '401'}\n")
+        return ok
+
     def do_POST(self):
+        global SERVER_PASSWORD
         length = int(self.headers.get("Content-Length", 0))
         request = json.loads(self.rfile.read(length) or b"{}")
         method = request.get("method", "")
+        if not self.check_auth():
+            self.send_response(401)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(UNAUTHORIZED_BODY)))
+            self.end_headers()
+            self.wfile.write(UNAUTHORIZED_BODY)
+            sys.stderr.write(f"RPC {method} -> 401\n")
+            return
+        if method == "SetServerPassword":
+            SERVER_PASSWORD = request.get("params", {}).get("PlainTextPassword_str", "")
+            sys.stderr.write(f"SetServerPassword: server password updated (len={len(SERVER_PASSWORD)})\n")
         result = DB.get(method, {})
         body = json.dumps({"jsonrpc": "2.0", "id": request.get("id"), "result": result}).encode()
         self.send_response(200)

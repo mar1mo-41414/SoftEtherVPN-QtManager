@@ -14,6 +14,9 @@ struct RpcError
 {
     int code = 0;
     QString message;
+    // HTTPステータスコード (応答自体が無い場合は0)。認証失敗はJSON-RPCエラーでは
+    // なくHTTP 401 + HTMLボディで返るため、呼び出し側で401を判別するのに必要。
+    int httpStatus = 0;
 };
 
 // Generic JSON-RPC 2.0 client for the SoftEther VPN Server admin API

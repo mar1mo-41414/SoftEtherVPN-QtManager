@@ -36,6 +36,10 @@ private:
     void persist();
     int selectedRow() const;
     void connectToProfile(const ConnectionProfile &profile);
+    // test() による認証試行。HTTP 401 の場合だけパスワード入力を求めて再試行する。
+    void attemptConnect(VpnServerRpc *rpc, const ConnectionProfile &profile, bool usedEmptyPassword);
+    // 認証成功後の仕上げ (GetServerInfo を取得して connected を発行する)。
+    void finishConnect(VpnServerRpc *rpc, const ConnectionProfile &profile);
 
     QList<ConnectionProfile> m_profiles;
     QTableWidget *m_table;
